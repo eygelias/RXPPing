@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: RXPPing
+## Title-esMX: RXPPing
+## Notes: Auto-/ping al targetear el objetivo del paso actual de RestedXP (RXPGuides). Forever.
+## Notes-esMX: Hace /ping automático al targetear el mob/NPC del paso actual de la guía RestedXP.
+## Author: eygelias
+## Version: 1.0.0
+## RequiredDeps:
+## OptionalDeps: RXPGuides
+## SavedVariablesPerCharacter: RXPPingDB
+
+RXPPing.lua
