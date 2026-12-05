@@ -2,30 +2,22 @@
     RXPPing — auto-/ping al targetear el objetivo del paso actual de
     RestedXP (RXPGuides). Para WoW Forever.
 
-    Qué hace:
-      • Lee los objetivos del paso activo de la guía (RXP.targeting).
-      • Cuando targeteas (o haces mouseover) a uno de esos objetivos,
-        lanza automáticamente el slash /ping con el tipo que corresponde:
-          - mobs hostiles  -> /ping Atacar
-          - NPCs amistosos -> /ping Marcar
-          - unitscan/rare  -> configurable (por defecto Atacar)
-      • Funciona con mobs en sigilo: se dispara al cambiar de objetivo
-        (p. ej. con la macro /targetexact de RXP), no depende de nameplates.
-      • Anti-spam: enfriamiento por unidad y global.
+    Sigue el mismo método que Polestar (QoL/Buttons.lua):
+      • Usa SLASH_PING1 (la palabra de slash del propio cliente).
+      • La línea lleva el selector de unidad [@target] para que el ping
+        caiga SOBRE EL OBJETIVO y no en el suelo del cursor.
+      • Todo va en macros seguras (type/macrotext y type2/macrotext2),
+        así funciona pulsado desde el teclado y en combate.
 
     Comandos:
       /rxpping              activa/desactiva
       /rxpping ahora        ping manual al objetivo actual
-      /rxpping test         ping de prueba (sin necesidad de guía)
-      /rxpping estado       muestra el estado
-      /rxpping tipo <tipo> <ping>   cambia el ping de un tipo
-                                    (tipos: mob, friendly, unitscan, rare)
-      /rxpping sonido on|off
+      /rxpping test         ping de prueba
+      /rxpping estado       estado
+      /rxpping tipo <tipo> <ping>   cambia el ping de una categoría
+      /rxpping macro on|off   añade /ping al macro de RXP (el de la tecla)
+      /rxpping formato <patrón>   patrón de la línea de ping
       /rxpping ayuda
-
-    Ejemplos:
-      /rxpping tipo rare Alerta
-      /rxpping tipo friendly Marcar
 ----------------------------------------------------------------------]]
 
 local ADDON_NAME = ...
@@ -40,57 +32,57 @@ if locale == "esES" or locale == "esMX" then
     L["Ping sent"]                           = "Ping enviado"
     L["Current target is not a guide target"] = "El objetivo actual no es un objetivo de la guía"
     L["No current target"]                   = "Sin objetivo"
-    L["RXPGuides not detected"]              = "RXPGuides no detectado (se reintentará)"
     L["Guide targets loaded"]                = "Objetivos de guía cargados"
     L["Sound"]                               = "Sonido"
+    L["Ping line"]                           = "Línea de ping"
     L["Usage: /rxpping tipo <mob|friendly|unitscan|rare> <tipo de ping>"] =
         "Uso: /rxpping tipo <mob|friendly|unitscan|rare> <tipo de ping>"
     L["Ping type for %s set to %s"]          = "Ping de %s puesto a %s"
     L["Kinds"]                               = "Tipos"
     L["auto-ping on targeting the current RestedXP guide step target"] =
         "auto-ping al targetear el objetivo del paso actual de la guía RestedXP"
+    L["Macro ping"]                          = "Ping en el macro de RXP"
+    L["Format set to %s"]                    = "Formato puesto a %s"
 end
 
 -- ── Defaults ────────────────────────────────────────────────────────
 local DEFAULTS = {
-    enabled       = true,
-    pingOnTarget  = true,
-    pingOnMouseover = true,
-    sound         = false,
-    -- segundos antes de volver a hacer ping a la MISMA unidad
-    unitCooldown  = 3,
-    -- segundos mínimos entre dos pings cualesquiera
-    globalCooldown = 0.8,
-    -- tipo de /ping por categoría de objetivo
+    enabled         = true,
+    pingOnTarget    = true,
+    pingOnMouseover = false,
+    macroPing       = true,   -- añadir /ping al macro personal de RXP
+    sound           = false,
+    useType         = true,   -- incluir el tipo (Atacar/Marcar) en la línea
+    unitCooldown    = 3,
+    globalCooldown  = 0.8,
+    -- {cmd} = SLASH_PING1, {tipo} = tipo de ping, {unit} = selector de unidad
+    format          = "{cmd} {tipo} {unit}",
     types = {
-        friendly = "Marcar",   -- NPC amistoso (entregar/aceptar misión)
-        mob      = "Atacar",   -- mob hostil a matar
-        unitscan = "Atacar",   -- objetivo especial / quest mob
-        rare     = "Atacar",   -- raro
+        friendly = "Marcar",
+        mob      = "Atacar",
+        unitscan = "Atacar",
+        rare     = "Atacar",
     },
 }
 
 -- ── Estado ──────────────────────────────────────────────────────────
-local lastPingByUnit = {}   -- [nombre_lower] = GetTime()
+local lastPingByUnit = {}
 local lastPingAt     = 0
 local lastTargetName = nil
 local rxpReady       = false
 
--- ── Utilidades ──────────────────────────────────────────────────────
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cFF33FF99RXPPing|r: " .. msg)
 end
 
 local function CleanName(name)
     if not name then return nil end
-    -- quita el sufijo ::123456 que usan las guías
     name = tostring(name):gsub("::%d+$", "")
     return name
 end
 
 local function Now() return GetTime() end
 
--- Guardado
 local function LoadDB()
     if type(RXPPingDB) ~= "table" then RXPPingDB = {} end
     for k, v in pairs(DEFAULTS) do
@@ -104,7 +96,6 @@ local function LoadDB()
             end
         end
     end
-    -- tipos faltantes
     for k, v in pairs(DEFAULTS.types) do
         if RXPPingDB.types[k] == nil then RXPPingDB.types[k] = v end
     end
@@ -113,25 +104,20 @@ end
 
 -- ── Acceso a RXPGuides ──────────────────────────────────────────────
 local function GetRXP()
-    -- RXP = tabla principal del addon (depuración, ya expuesta por RXP)
     if type(_G.RXP) == "table" and _G.RXP.targeting then return _G.RXP end
-    -- respaldo: instancia AceAddon
     if type(_G.RXPGuides) == "table" then
         local t = _G.RXPGuides
         if t.targeting then return t end
-        if t.GetModule and t:GetModule("Targeting", true) then return t end
     end
     return nil
 end
 
--- Devuelve: nombre_limpio -> tipo ("friendly"|"mob"|"unitscan"|"rare")
 local function BuildTargetMap()
     local map = {}
     local RXP = GetRXP()
     if not RXP or not RXP.targeting or not RXP.targeting.GetCurrentTargets then
         return map
     end
-
     local ok, targetList, mobList, unitscanList, rareTargets =
         pcall(RXP.targeting.GetCurrentTargets)
     if not ok then return map end
@@ -142,70 +128,92 @@ local function BuildTargetMap()
             local n = CleanName(name)
             if n and n ~= "" then
                 local k = n:lower()
-                -- los primeros tienen prioridad (friendly < mob < unitscan < rare
-                -- se registran en orden de especificidad abajo)
                 if not map[k] then map[k] = kind end
             end
         end
     end
-
-    -- orden: el más específico gana si un nombre está en varias listas
-    add(targetList,    "friendly")
-    add(mobList,       "mob")
-    add(unitscanList,  "unitscan")
-    add(rareTargets,   "rare")
+    add(targetList,   "friendly")
+    add(mobList,      "mob")
+    add(unitscanList, "unitscan")
+    add(rareTargets,  "rare")
     return map
 end
 
--- ── Envío del slash /ping ───────────────────────────────────────────
--- ── Envío del slash /ping vía MACRO SEGURA ─────────────────────────
--- OJO: invocar SlashCmdList["PING"] o ChatEdit_SendText desde un addon
--- provoca ADDON_ACTION_BLOCKED ("solo disponible para la UI de Blizzard").
--- La vía segura es un botón con SecureActionButtonTemplate cuyo macrotext
--- contiene el slash: el cliente lo ejecuta como si lo hubiera tecleado el
--- jugador (es lo que hace RXP con /tm en Forever).
+-- ── Línea de ping (al estilo Polestar) ──────────────────────────────
+-- Polestar (QoL/Buttons.lua):  return SLASH_PING1 .. " [@target]"
+-- El [@target] es lo que hace que el ping caiga sobre el objetivo y no
+-- sobre el suelo del cursor. Sin objetivo, el cliente no envía nada.
+local function PingCmd()
+    local cmd = _G.SLASH_PING1
+    if type(cmd) == "string" and cmd:find("^/[^%s%c]+$") then
+        return cmd
+    end
+    return "/ping"
+end
+
+-- cond: "harm" | "help" | nil  →  [@target,harm] etc.
+local function PingLine(kind, cond)
+    local tipo = ADDON.DB.types[kind] or "Atacar"
+    if tipo == "" or tipo == "off" or tipo == "none" then return nil end
+    local unit = "[@target]"
+    if cond and cond ~= "" then
+        unit = "[@target," .. cond .. "]"
+    end
+    local fmt = ADDON.DB.format or "{cmd} {tipo} {unit}"
+    local line = fmt
+    line = line:gsub("{cmd}", PingCmd())
+    if ADDON.DB.useType == false then
+        line = line:gsub("%s*{tipo}%s*", " ")
+        line = line:gsub("%s+", " ")
+    else
+        line = line:gsub("{tipo}", tipo)
+    end
+    line = line:gsub("{unit}", unit)
+    return (line:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Dos líneas condicionales para macros con mezcla de objetivos
+local function PingMacroLines()
+    local harm = PingLine("mob", "harm")
+    local help = PingLine("friendly", "help")
+    if harm and help then return harm .. "\n" .. help end
+    return harm or help
+end
+
+-- ── Botón seguro (macro) ────────────────────────────────────────────
+-- Un slash del cliente no se puede llamar desde el código de un addon
+-- (ADDON_ACTION_BLOCKED). En macro segura sí, igual que hace Polestar.
 local pingButton = CreateFrame("Button", "RXPPingSecureButton", UIParent, "SecureActionButtonTemplate")
 pingButton:Hide()
 pingButton:SetAttribute("type", "macro")
 
-local pendingPing = nil -- comando pendiente por estar en combate
+local pendingPing = nil
 
 local function ExecuteMacro(command)
     if InCombatLockdown() then
         pendingPing = command
         return false
     end
-    if pendingPing then pendingPing = nil end
+    pendingPing = nil
     pingButton:SetAttribute("macrotext", command)
     pingButton:Click()
     return true
 end
 
-local function RunSlashCommand(command)
-    return ExecuteMacro(command)
-end
-
 local function SendPing(kind, unitName)
-    local pingType = ADDON.DB.types[kind] or "Atacar"
-    if pingType == "" or pingType == "off" or pingType == "none" then return false end
-
-    local command = "/ping " .. pingType
-    local ok = ExecuteMacro(command)
-    if ok then
+    local line = PingLine(kind)
+    if not line then return false end
+    local ok = ExecuteMacro(line)
+    if ok or pendingPing == line then
         lastPingAt = Now()
         if unitName then lastPingByUnit[unitName:lower()] = lastPingAt end
-        if ADDON.DB.sound then
-            PlaySound("RaidWarning") -- feedback discreto
+        if ok and ADDON.DB.sound then
+            PlaySound("RaidWarning")
         end
-    elseif pendingPing == command then
-        -- en combate: se enviará al salir (PLAYER_REGEN_ENABLED)
-        lastPingAt = Now()
-        if unitName then lastPingByUnit[unitName:lower()] = lastPingAt end
     end
     return ok
 end
 
--- Al salir de combate, envía el ping que quedó pendiente
 local function FlushPendingPing()
     if pendingPing and not InCombatLockdown() then
         local cmd = pendingPing
@@ -215,34 +223,9 @@ local function FlushPendingPing()
     end
 end
 
--- Engancha los botones de objetivo de RXP para que su macro también haga /ping.
--- Así, al pulsar el botón de RXP (clic real del usuario) targetea Y hace ping,
--- incluso en combate.
-local function HookRXPButtons()
-    local RXP = GetRXP()
-    if not RXP or not RXP.targeting then return end
-    local targeting = RXP.targeting
-    if targeting.__rxpping_hooked then return end
-    local orig = targeting.ConfigureTargetButton
-    if type(orig) ~= "function" then return end
-
-    targeting.ConfigureTargetButton = function(self, button, targetName, kind, index, marking, targetMacro)
-        orig(self, button, targetName, kind, index, marking, targetMacro)
-        if not (ADDON.DB and ADDON.DB.enabled) then return end
-        if targetMacro then return end -- macro personalizada del usuario: no tocar
-        local pingType = ADDON.DB.types[kind] or "Atacar"
-        if not pingType or pingType == "" or pingType == "off" or pingType == "none" then return end
-        local macrotext = button:GetAttribute("macrotext")
-        if type(macrotext) == "string" and not macrotext:find("/ping", 1, true) then
-            button:SetAttribute("macrotext", macrotext .. "\n/ping " .. pingType)
-        end
-    end
-    targeting.__rxpping_hooked = true
-end
-
--- ── Núcleo: evaluar una unidad ──────────────────────────────────────
+-- ── Núcleo ──────────────────────────────────────────────────────────
 local function EvaluateUnit(unit)
-    if not ADDON.DB.enabled then return end
+    if not (ADDON.DB and ADDON.DB.enabled) then return end
     if not unit or not UnitExists(unit) then return end
     if UnitIsPlayer(unit) then return end
     if UnitIsUnit(unit, "pet") then return end
@@ -254,13 +237,92 @@ local function EvaluateUnit(unit)
     local kind = map[name:lower()]
     if not kind then return end
 
-    -- anti-spam
     local now = Now()
     if now - lastPingAt < (ADDON.DB.globalCooldown or 0.8) then return end
     local last = lastPingByUnit[name:lower()]
     if last and (now - last) < (ADDON.DB.unitCooldown or 3) then return end
 
     SendPing(kind, name)
+end
+
+-- ── Enganches sobre RXP ─────────────────────────────────────────────
+-- 1) Botones de objetivo de RXP: su macro también hará /ping.
+-- 2) El MACRO PERSONAL de RXP (RXPTargeting), que es el que se asigna a
+--    una tecla: le añadimos las líneas de ping para que la tecla funcione.
+local function HookRXPButtons()
+    local RXP = GetRXP()
+    if not RXP or not RXP.targeting then return end
+    local targeting = RXP.targeting
+
+    -- 1) botones en pantalla
+    if not targeting.__rxpping_btn then
+        local orig = targeting.ConfigureTargetButton
+        if type(orig) == "function" then
+            targeting.ConfigureTargetButton = function(self, button, targetName, kind, index, marking, targetMacro)
+                orig(self, button, targetName, kind, index, marking, targetMacro)
+                if not (ADDON.DB and ADDON.DB.enabled) then return end
+                local line = PingLine(kind)
+                if not line then return end
+                local macrotext = button:GetAttribute("macrotext")
+                if type(macrotext) == "string" and not macrotext:find("/ping", 1, true) then
+                    button:SetAttribute("macrotext", macrotext .. "\n" .. line)
+                end
+                -- clic derecho: siempre target + ping (como Polestar)
+                if not button:GetAttribute("type2") then
+                    local right = button:GetAttribute("macrotext") or ""
+                    if right ~= "" and not right:find("/ping", 1, true) then
+                        right = right .. "\n" .. line
+                    end
+                    button:SetAttribute("type2", "macro")
+                    button:SetAttribute("macrotext2", right)
+                end
+            end
+            targeting.__rxpping_btn = true
+        end
+    end
+
+    -- 2) macro personal (el de la tecla)
+    if not targeting.__rxpping_macro then
+        local origM = targeting.UpdateMacro
+        if type(origM) == "function" then
+            targeting.UpdateMacro = function(self, queuedTargets)
+                origM(self, queuedTargets)
+                if InCombatLockdown() then return end
+                if not (ADDON.DB and ADDON.DB.enabled and ADDON.DB.macroPing) then return end
+                if not self.macroName then return end
+                local mname, micon, body = GetMacroInfo(self.macroName)
+                if not body or body == "" then return end
+                if body:find("/ping", 1, true) then return end
+                local ping = PingMacroLines()
+                if not ping then return end
+                if not ping:find("/ping", 1, true) then
+                    -- el cliente no expuso SLASH_PING1: usa /ping a secas
+                    ping = ping:gsub("^/[^%s%c]+", "/ping")
+                end
+
+                local newBody
+                if body:find("\n/tm ", 1, true) then
+                    -- como Polestar: las líneas de nombres, luego el ping, luego /tm
+                    newBody = body:gsub("(\n/tm )", "\n" .. ping .. "%1", 1)
+                elseif body:find("\n/targetlasttarget", 1, true) then
+                    newBody = body:gsub("(\n/targetlasttarget)", "\n" .. ping .. "%1", 1)
+                else
+                    newBody = body .. "\n" .. ping
+                end
+
+                -- límite de 255 del macro: recorta /targetexact por la cabeza
+                while #newBody > 255 do
+                    local trimmed = newBody:gsub("^/targetexact [^\n]*\n", "", 1)
+                    if trimmed == newBody then break end
+                    newBody = trimmed
+                end
+                if #newBody <= 255 then
+                    EditMacro(self.macroName, self.macroName, micon, newBody)
+                end
+            end
+            targeting.__rxpping_macro = true
+        end
+    end
 end
 
 -- ── Eventos ─────────────────────────────────────────────────────────
@@ -285,19 +347,18 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
                 Print(L["Guide targets loaded"])
             end
         else
-            -- RXP puede cargar después; lo reintentamos en el temporizador
             C_Timer.After(3, function()
+                HookRXPButtons()
                 if GetRXP() and not rxpReady then
                     rxpReady = true
-                    HookRXPButtons()
                     Print(L["Guide targets loaded"])
                 end
             end)
-            HookRXPButtons()
         end
 
     elseif event == "PLAYER_REGEN_ENABLED" then
         FlushPendingPing()
+        HookRXPButtons()
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         if ADDON.DB and ADDON.DB.pingOnTarget then
@@ -312,24 +373,17 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
     end
 end)
 
--- Temporizador de respaldo (0.5 s): cubre el caso de "ya lo tenía targeteado"
--- y de cambios de paso de la guía sin cambiar de objetivo.
+-- Sondeo ligero: cubre "ya lo tenía targeteado" y cambios de paso
 local ticker = CreateFrame("Frame")
 local elapsedAcc = 0
 ticker:SetScript("OnUpdate", function(self, elapsed)
     elapsedAcc = elapsedAcc + elapsed
     if elapsedAcc < 0.5 then return end
     elapsedAcc = 0
-
-    if not ADDON.DB or not ADDON.DB.enabled then return end
-    if not ADDON.DB.pingOnTarget then return end
-
+    if not (ADDON.DB and ADDON.DB.enabled and ADDON.DB.pingOnTarget) then return end
     local name = CleanName(UnitName("target"))
     if not name or name == "" then return end
-    -- solo re-evalúa si el objetivo no cambió hace poco (evita doble ping)
     if name ~= lastTargetName then return end
-
-    -- si ya se hizo ping hace poco a esta unidad, el debounce interno lo frena
     EvaluateUnit("target")
 end)
 
@@ -342,12 +396,14 @@ SlashCmdList["RXPPING"] = function(msg)
 
     if msg == "" then
         ADDON.DB.enabled = not ADDON.DB.enabled
+        if ADDON.DB.enabled then HookRXPButtons() end
         Print(ADDON.DB.enabled and L["RXPPing ON"] or L["RXPPing OFF"])
         return
     end
 
     if msg == "on" or msg == "activar" then
         ADDON.DB.enabled = true
+        HookRXPButtons()
         Print(L["RXPPing ON"])
         return
     end
@@ -359,20 +415,20 @@ SlashCmdList["RXPPING"] = function(msg)
     end
 
     if msg == "estado" or msg == "status" then
-        Print(string.format("enabled=%s | target=%s | mouseover=%s | sonido=%s",
-            tostring(ADDON.DB.enabled), tostring(ADDON.DB.pingOnTarget),
-            tostring(ADDON.DB.pingOnMouseover), tostring(ADDON.DB.sound)))
+        Print(string.format("enabled=%s | macro=%s | tipo=%s | sonido=%s",
+            tostring(ADDON.DB.enabled), tostring(ADDON.DB.macroPing),
+            tostring(ADDON.DB.useType), tostring(ADDON.DB.sound)))
         Print(string.format("%s: mob=%s friendly=%s unitscan=%s rare=%s",
-            L["Kinds"],
-            ADDON.DB.types.mob, ADDON.DB.types.friendly,
+            L["Kinds"], ADDON.DB.types.mob, ADDON.DB.types.friendly,
             ADDON.DB.types.unitscan, ADDON.DB.types.rare))
+        Print(L["Ping line"] .. ": " .. (PingLine("mob") or "-"))
         return
     end
 
     if msg == "test" then
-        local command = "/ping " .. (ADDON.DB.types.mob or "Atacar")
-        if RunSlashCommand(command) then
-            Print(L["Ping sent"] .. " (" .. command .. ")")
+        local line = PingLine("mob")
+        if line and ExecuteMacro(line) then
+            Print(L["Ping sent"] .. " (" .. line .. ")")
         end
         return
     end
@@ -389,25 +445,39 @@ SlashCmdList["RXPPING"] = function(msg)
             Print(L["Current target is not a guide target"])
             return
         end
-        -- ping manual: ignora el debounce
         SendPing(kind, name)
         Print(L["Ping sent"] .. " [" .. kind .. "] " .. (name or ""))
         return
     end
 
-    if msg == "sonido on" or msg == "sound on" then
-        ADDON.DB.sound = true
-        Print(L["Sound"] .. ": ON")
+    if msg == "macro on" then
+        ADDON.DB.macroPing = true
+        HookRXPButtons()
+        Print(L["Macro ping"] .. ": ON")
         return
     end
-    if msg == "sonido off" or msg == "sound off" then
-        ADDON.DB.sound = false
-        Print(L["Sound"] .. ": OFF")
+    if msg == "macro off" then
+        ADDON.DB.macroPing = false
+        Print(L["Macro ping"] .. ": OFF")
         return
     end
 
-    -- /rxpping tipo <kind> <ping>  (el ping puede tener varias palabras)
-    -- usa `raw` para conservar mayúsculas: "/ping Atacar"
+    if msg == "tipo on" then ADDON.DB.useType = true  Print("tipo: ON")  return end
+    if msg == "tipo off" then ADDON.DB.useType = false Print("tipo: OFF") return end
+
+    if msg == "sonido on" then ADDON.DB.sound = true  Print(L["Sound"] .. ": ON")  return end
+    if msg == "sonido off" then ADDON.DB.sound = false Print(L["Sound"] .. ": OFF") return end
+
+    -- /rxpping formato <patrón>   (con {cmd} {tipo} {unit})
+    local fmtPat = raw:match("^[Ff]ormato%s+(.+)$") or raw:match("^[Ff]ormat%s+(.+)$")
+    if fmtPat then
+        ADDON.DB.format = fmtPat
+        Print(string.format(L["Format set to %s"], fmtPat))
+        Print(L["Ping line"] .. ": " .. (PingLine("mob") or "-"))
+        return
+    end
+
+    -- /rxpping tipo <kind> <ping>
     local kindTok, pingRest = raw:match("^[Tt]ipo%s+(%S+)%s+(.+)$")
     if not kindTok then
         kindTok, pingRest = raw:match("^[Tt]ype%s+(%S+)%s+(.+)$")
@@ -422,7 +492,6 @@ SlashCmdList["RXPPING"] = function(msg)
             Print(L["Usage: /rxpping tipo <mob|friendly|unitscan|rare> <tipo de ping>"])
             return
         end
-        -- conserva la escritura del usuario; capitaliza la primera letra
         local ping = pingRest:gsub("^%s+", ""):gsub("%s+$", "")
         ping = ping:gsub("^%l", string.upper)
         ADDON.DB.types[kind] = ping
@@ -433,18 +502,23 @@ SlashCmdList["RXPPING"] = function(msg)
     if msg == "ayuda" or msg == "help" then
         Print(L["auto-ping on targeting the current RestedXP guide step target"])
         Print("/rxpping — " .. L["RXPPing ON"] .. " / " .. L["RXPPing OFF"])
-        Print("/rxpping ahora | test | estado | sonido on|off")
-        Print(L["Usage: /rxpping tipo <mob|friendly|unitscan|rare> <tipo de ping>"])
+        Print("/rxpping ahora | test | estado")
+        Print("/rxpping macro on|off  (" .. L["Macro ping"] .. ")")
+        Print("/rxpping tipo <mob|friendly|unitscan|rare> <ping>")
+        Print("/rxpping formato {cmd} {tipo} {unit}")
+        Print(L["Ping line"] .. ": " .. (PingLine("mob") or "-"))
         return
     end
 
     Print(L["Usage: /rxpping tipo <mob|friendly|unitscan|rare> <tipo de ping>"])
 end
 
--- Nombre público por si otro addon quiere consultar
+-- ── Público ─────────────────────────────────────────────────────────
 _G.RXPPing = ADDON
-ADDON.RunSlashCommand = RunSlashCommand
+ADDON.RunSlashCommand = ExecuteMacro
+ADDON.SendPing = SendPing
+ADDON.PingLine = PingLine
+ADDON.PingMacroLines = PingMacroLines
+ADDON.GetTargetMap = BuildTargetMap
 ADDON.HookRXPButtons = HookRXPButtons
 ADDON.FlushPendingPing = FlushPendingPing
-ADDON.SendPing = SendPing
-ADDON.GetTargetMap = BuildTargetMap
