@@ -40,6 +40,14 @@ Así, **al pulsar la tecla** a la que tengas asignado ese macro, targetea y hace
 
 Además, los **botones de objetivo en pantalla** de RXP también se les añade el ping (clic izquierdo y derecho).
 
+## Mobs muertos
+
+Por defecto **solo se pingean mobs vivos**. Un cadáver targeteable (aún quedan clicables tras matarlos) no dispara el ping, y si el macro de RXP se queda sobre uno, lo suelta antes de hacer ping (/cleartarget [dead,harm]).
+
+Esto aplica **solo a mobs** — los NPCs amistosos se siguen pingeando aunque estén muertos, por si hay que entregar algo.
+
+/rxpping muertos off si prefieres que también pingee cadáveres.
+
 ## Sigilo
 
 Funciona con mobs **en sigilo**: el ping se dispara al cambiar de objetivo, no depende de nameplates. Si la macro `/targetexact` (o tu teclado) selecciona al mob en sigilo, RXPPing hace el ping.
