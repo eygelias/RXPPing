@@ -53,6 +53,7 @@ local DEFAULTS = {
     macroPing       = true,   -- añadir /ping al macro personal de RXP
     sound           = false,
     useType         = true,   -- incluir el tipo (Atacar/Marcar) en la línea
+    skipDead        = true,   -- ignorar mobs muertos (solo vivos; los NPCs no)
     unitCooldown    = 3,
     globalCooldown  = 0.8,
     -- {cmd} = SLASH_PING1, {tipo} = tipo de ping, {unit} = selector de unidad
@@ -155,10 +156,16 @@ end
 local function PingLine(kind, cond)
     local tipo = ADDON.DB.types[kind] or "Atacar"
     if tipo == "" or tipo == "off" or tipo == "none" then return nil end
-    local unit = "[@target]"
-    if cond and cond ~= "" then
-        unit = "[@target," .. cond .. "]"
+    -- condiciones del selector de unidad: se acumulan (harm, nodead, ...)
+    local conds = {}
+    if cond and cond ~= "" then conds[#conds + 1] = cond end
+    -- solo para mobs (no amistosos): no pingear cadáveres
+    if kind ~= "friendly" and ADDON.DB.skipDead ~= false then
+        conds[#conds + 1] = "nodead"
     end
+    local unit = "[@target"
+    if #conds > 0 then unit = unit .. "," .. table.concat(conds, ",") end
+    unit = unit .. "]"
     local fmt = ADDON.DB.format or "{cmd} {tipo} {unit}"
     local line = fmt
     line = line:gsub("{cmd}", PingCmd())
@@ -237,6 +244,12 @@ local function EvaluateUnit(unit)
     local kind = map[name:lower()]
     if not kind then return end
 
+    -- Solo mobs vivos. Un cadáver no se pingea (los NPCs sí, por si toca
+    -- entregar algo sobre un NPC muerto: "solo para los mobs").
+    if kind ~= "friendly" and ADDON.DB.skipDead ~= false then
+        if UnitIsDead(unit) then return end
+    end
+
     local now = Now()
     if now - lastPingAt < (ADDON.DB.globalCooldown or 0.8) then return end
     local last = lastPingByUnit[name:lower()]
@@ -300,14 +313,21 @@ local function HookRXPButtons()
                     ping = ping:gsub("^/[^%s%c]+", "/ping")
                 end
 
+                -- Si el macro se quedó sobre un mob muerto, soltarlo ANTES de
+                -- hacer ping (solo hostiles: los NPCs muertos se dejan).
+                local clearDead = ""
+                if ADDON.DB.skipDead ~= false then
+                    clearDead = "/cleartarget [dead,harm]\n"
+                end
+
                 local newBody
                 if body:find("\n/tm ", 1, true) then
                     -- como Polestar: las líneas de nombres, luego el ping, luego /tm
-                    newBody = body:gsub("(\n/tm )", "\n" .. ping .. "%1", 1)
+                    newBody = body:gsub("(\n/tm )", "\n" .. clearDead .. ping .. "%1", 1)
                 elseif body:find("\n/targetlasttarget", 1, true) then
-                    newBody = body:gsub("(\n/targetlasttarget)", "\n" .. ping .. "%1", 1)
+                    newBody = body:gsub("(\n/targetlasttarget)", "\n" .. clearDead .. ping .. "%1", 1)
                 else
-                    newBody = body .. "\n" .. ping
+                    newBody = body .. "\n" .. clearDead .. ping
                 end
 
                 -- límite de 255 del macro: recorta /targetexact por la cabeza
@@ -415,9 +435,10 @@ SlashCmdList["RXPPING"] = function(msg)
     end
 
     if msg == "estado" or msg == "status" then
-        Print(string.format("enabled=%s | macro=%s | tipo=%s | sonido=%s",
+        Print(string.format("enabled=%s | macro=%s | tipo=%s | sonido=%s | muertos=%s",
             tostring(ADDON.DB.enabled), tostring(ADDON.DB.macroPing),
-            tostring(ADDON.DB.useType), tostring(ADDON.DB.sound)))
+            tostring(ADDON.DB.useType), tostring(ADDON.DB.sound),
+            ADDON.DB.skipDead ~= false and "ignorar" or "pingear"))
         Print(string.format("%s: mob=%s friendly=%s unitscan=%s rare=%s",
             L["Kinds"], ADDON.DB.types.mob, ADDON.DB.types.friendly,
             ADDON.DB.types.unitscan, ADDON.DB.types.rare))
@@ -465,6 +486,17 @@ SlashCmdList["RXPPING"] = function(msg)
     if msg == "tipo on" then ADDON.DB.useType = true  Print("tipo: ON")  return end
     if msg == "tipo off" then ADDON.DB.useType = false Print("tipo: OFF") return end
 
+    if msg == "muertos on" or msg == "dead on" then
+        ADDON.DB.skipDead = true
+        Print("mobs muertos: IGNORAR")
+        return
+    end
+    if msg == "muertos off" or msg == "dead off" then
+        ADDON.DB.skipDead = false
+        Print("mobs muertos: pingear también")
+        return
+    end
+
     if msg == "sonido on" then ADDON.DB.sound = true  Print(L["Sound"] .. ": ON")  return end
     if msg == "sonido off" then ADDON.DB.sound = false Print(L["Sound"] .. ": OFF") return end
 
@@ -504,6 +536,7 @@ SlashCmdList["RXPPING"] = function(msg)
         Print("/rxpping — " .. L["RXPPing ON"] .. " / " .. L["RXPPing OFF"])
         Print("/rxpping ahora | test | estado")
         Print("/rxpping macro on|off  (" .. L["Macro ping"] .. ")")
+        Print("/rxpping muertos on|off")
         Print("/rxpping tipo <mob|friendly|unitscan|rare> <ping>")
         Print("/rxpping formato {cmd} {tipo} {unit}")
         Print(L["Ping line"] .. ": " .. (PingLine("mob") or "-"))
