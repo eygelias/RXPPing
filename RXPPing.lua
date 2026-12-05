@@ -158,33 +158,31 @@ local function BuildTargetMap()
 end
 
 -- ── Envío del slash /ping ───────────────────────────────────────────
-local function RunSlashCommand(command)
-    -- 1) Si el cliente registró el slash, úsalo directamente
-    local cmd, rest = command:match("^/(%S+)%s*(.*)$")
-    if cmd then
-        local upper = cmd:upper()
-        local handler = _G.SlashCmdList and _G.SlashCmdList[upper]
-        if handler then
-            handler(rest)
-            return true
-        end
-    end
+-- ── Envío del slash /ping vía MACRO SEGURA ─────────────────────────
+-- OJO: invocar SlashCmdList["PING"] o ChatEdit_SendText desde un addon
+-- provoca ADDON_ACTION_BLOCKED ("solo disponible para la UI de Blizzard").
+-- La vía segura es un botón con SecureActionButtonTemplate cuyo macrotext
+-- contiene el slash: el cliente lo ejecuta como si lo hubiera tecleado el
+-- jugador (es lo que hace RXP con /tm en Forever).
+local pingButton = CreateFrame("Button", "RXPPingSecureButton", UIParent, "SecureActionButtonTemplate")
+pingButton:Hide()
+pingButton:SetAttribute("type", "macro")
 
-    -- 2) Método genérico: caja de chat (funciona para slashes del cliente/servidor)
-    local editBox
-    if ChatEdit_ChooseBoxForSend then
-        editBox = ChatEdit_ChooseBoxForSend()
-    else
-        editBox = ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend()
-            or _G.ChatFrame1EditBox or _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.editBox
-    end
-    if not editBox then return false end
+local pendingPing = nil -- comando pendiente por estar en combate
 
-    local hadText = editBox:GetText()
-    editBox:SetText(command)
-    ChatEdit_SendText(editBox, 0)
-    -- no restauramos: el edit box se limpia solo al enviar
+local function ExecuteMacro(command)
+    if InCombatLockdown() then
+        pendingPing = command
+        return false
+    end
+    if pendingPing then pendingPing = nil end
+    pingButton:SetAttribute("macrotext", command)
+    pingButton:Click()
     return true
+end
+
+local function RunSlashCommand(command)
+    return ExecuteMacro(command)
 end
 
 local function SendPing(kind, unitName)
@@ -192,15 +190,54 @@ local function SendPing(kind, unitName)
     if pingType == "" or pingType == "off" or pingType == "none" then return false end
 
     local command = "/ping " .. pingType
-    local ok = RunSlashCommand(command)
+    local ok = ExecuteMacro(command)
     if ok then
         lastPingAt = Now()
         if unitName then lastPingByUnit[unitName:lower()] = lastPingAt end
         if ADDON.DB.sound then
             PlaySound("RaidWarning") -- feedback discreto
         end
+    elseif pendingPing == command then
+        -- en combate: se enviará al salir (PLAYER_REGEN_ENABLED)
+        lastPingAt = Now()
+        if unitName then lastPingByUnit[unitName:lower()] = lastPingAt end
     end
     return ok
+end
+
+-- Al salir de combate, envía el ping que quedó pendiente
+local function FlushPendingPing()
+    if pendingPing and not InCombatLockdown() then
+        local cmd = pendingPing
+        pendingPing = nil
+        pingButton:SetAttribute("macrotext", cmd)
+        pingButton:Click()
+    end
+end
+
+-- Engancha los botones de objetivo de RXP para que su macro también haga /ping.
+-- Así, al pulsar el botón de RXP (clic real del usuario) targetea Y hace ping,
+-- incluso en combate.
+local function HookRXPButtons()
+    local RXP = GetRXP()
+    if not RXP or not RXP.targeting then return end
+    local targeting = RXP.targeting
+    if targeting.__rxpping_hooked then return end
+    local orig = targeting.ConfigureTargetButton
+    if type(orig) ~= "function" then return end
+
+    targeting.ConfigureTargetButton = function(self, button, targetName, kind, index, marking, targetMacro)
+        orig(self, button, targetName, kind, index, marking, targetMacro)
+        if not (ADDON.DB and ADDON.DB.enabled) then return end
+        if targetMacro then return end -- macro personalizada del usuario: no tocar
+        local pingType = ADDON.DB.types[kind] or "Atacar"
+        if not pingType or pingType == "" or pingType == "off" or pingType == "none" then return end
+        local macrotext = button:GetAttribute("macrotext")
+        if type(macrotext) == "string" and not macrotext:find("/ping", 1, true) then
+            button:SetAttribute("macrotext", macrotext .. "\n/ping " .. pingType)
+        end
+    end
+    targeting.__rxpping_hooked = true
 end
 
 -- ── Núcleo: evaluar una unidad ──────────────────────────────────────
@@ -233,6 +270,7 @@ eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 eventFrame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
@@ -240,6 +278,7 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         self:UnregisterEvent("ADDON_LOADED")
 
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        HookRXPButtons()
         if GetRXP() then
             if not rxpReady then
                 rxpReady = true
@@ -250,10 +289,15 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
             C_Timer.After(3, function()
                 if GetRXP() and not rxpReady then
                     rxpReady = true
+                    HookRXPButtons()
                     Print(L["Guide targets loaded"])
                 end
             end)
+            HookRXPButtons()
         end
+
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        FlushPendingPing()
 
     elseif event == "PLAYER_TARGET_CHANGED" then
         if ADDON.DB and ADDON.DB.pingOnTarget then
@@ -400,5 +444,7 @@ end
 -- Nombre público por si otro addon quiere consultar
 _G.RXPPing = ADDON
 ADDON.RunSlashCommand = RunSlashCommand
+ADDON.HookRXPButtons = HookRXPButtons
+ADDON.FlushPendingPing = FlushPendingPing
 ADDON.SendPing = SendPing
 ADDON.GetTargetMap = BuildTargetMap
