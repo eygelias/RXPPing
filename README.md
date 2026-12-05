@@ -3,44 +3,67 @@
 **Auto-`/ping` al targetear el objetivo del paso actual de RestedXP (RXPGuides).**
 Para **WoW Forever**.
 
-Cuando la guía te pide matar un mob o hablar con un NPC, este addon detecta cuál es el objetivo del paso activo y, **en cuanto lo targeteas**, lanza automáticamente el `/ping` que corresponde:
+Cuando la guía te pide matar un mob o hablar con un NPC, este addon detecta cuál es el objetivo del paso activo y, **en cuanto lo targeteas**, lanza automáticamente el `/ping` que corresponde **sobre ese objetivo**.
 
 | Objetivo del paso | Ping automático |
 |---|---|
-| Mob hostil (`.mobs`) | `/ping Atacar` |
-| NPC amistoso (`.target`) | `/ping Marcar` |
-| Unitscan / quest mob | `/ping Atacar` (configurable) |
-| Raro | `/ping Atacar` (configurable) |
+| Mob hostil (`.mobs`) | `/ping Atacar [@target]` |
+| NPC amistoso (`.target`) | `/ping Marcar [@target]` |
+| Unitscan / raro | `/ping Atacar [@target]` (configurable) |
 
 ## Por qué existe
 
-La macro de objetivo de RXPGuides (`/targetexact Mob`) no hace `/ping`. Tienes que escribirlo a mano cada vez. RXPPing lo hace solo, **solo para el objetivo del paso actual de la guía** — no pings a mobs random.
+La macro de objetivo de RXPGuides (`/targetexact Bicho`) no hace `/ping`, y escribirlo a mano cada vez es un coñazo. RXPPing lo hace solo, **solo para el objetivo del paso actual de la guía**.
+
+## Método (igual que Polestar)
+
+El addon sigue el mismo sistema que usa **Polestar** (`QoL/Buttons.lua`):
+
+1. **Palabra de slash del cliente**: se usa `SLASH_PING1`, no un `/ping` fijo. En un cliente traducido tiene su propia palabra.
+2. **Selector de unidad `[@target]`**: esto es lo que hace que el ping caiga **sobre el objetivo** y no en el suelo donde tengas el cursor. Sin objetivo, el cliente no envía nada.
+3. **Macros seguras**: la línea de ping va dentro de un macro (`SecureActionButtonTemplate`, `type/macrotext`), nunca se llama al slash desde el código de un addon (eso da `ADDON_ACTION_BLOCKED`).
+
+## Tecla / macro de RXP
+
+RXPPing también **engancha el macro personal de RXP** (`RXPTargeting`, el que RXP crea para que lo pongas en tu barra) y le añade las líneas de ping:
+
+```
+/targetexact Bicho
+/targetexact Otro Bicho
+/ping Atacar [@target,harm]
+/ping Marcar [@target,help]
+/tm !7
+/targetlasttarget [dead]
+```
+
+Así, **al pulsar la tecla** a la que tengas asignado ese macro, targetea y hace ping en el mismo golpe (también en combate). El orden es el de Polestar: nombres → ping → marca.
+
+Además, los **botones de objetivo en pantalla** de RXP también se les añade el ping (clic izquierdo y derecho).
 
 ## Sigilo
 
-Funciona con mobs **en sigilo**: el ping se dispara al cambiar de objetivo (`PLAYER_TARGET_CHANGED`), no depende de nameplates. Si la macro `/targetexact` de RXP (o tu teclado) selecciona al mob en sigilo, RXPPing hace el ping.
+Funciona con mobs **en sigilo**: el ping se dispara al cambiar de objetivo, no depende de nameplates. Si la macro `/targetexact` (o tu teclado) selecciona al mob en sigilo, RXPPing hace el ping.
 
 ## Instalación
 
 1. Descarga el ZIP del [release](../../releases).
 2. Descomprímelo en `World of Warcraft/_forever_/Interface/AddOns/`.
-3. Debe quedar la carpeta `RXPPing/` con `RXPPing.lua` y `RXPPing.toc` dentro.
+3. Debe quedar `Interface/AddOns/RXPPing/`.
 4. Reinicia el cliente y activa **RXPPing** en el menú de addons.
 
-## Uso
-
-Con la guía de RestedXP cargada y en un paso que pida un objetivo: **targetea al bicho** (con la macro de RXP, tab, o clic) y listo.
-
-### Comandos
+## Comandos
 
 | Comando | Qué hace |
 |---|---|
 | `/rxpping` (o `/rpp`) | Activa / desactiva |
 | `/rxpping ahora` | Ping manual al objetivo actual (si es de la guía) |
-| `/rxpping test` | Ping de prueba |
+| `/rxpping test` | Ping de prueba (muestra la línea que usa) |
 | `/rxpping estado` | Estado y configuración |
-| `/rxpping sonido on\|off` | Sonido al hacer ping |
+| `/rxpping macro on\|off` | Añadir/quitar el ping del macro de RXP |
 | `/rxpping tipo <tipo> <ping>` | Cambia el ping de una categoría |
+| `/rxpping tipo on\|off` | Incluye o no el tipo en la línea |
+| `/rxpping formato <patrón>` | Cambia el patrón (`{cmd}` `{tipo}` `{unit}`) |
+| `/rxpping sonido on\|off` | Sonido al hacer ping |
 | `/rxpping ayuda` | Ayuda |
 
 ### Tipos de objetivo
@@ -52,8 +75,10 @@ Con la guía de RestedXP cargada y en un paso que pida un objetivo: **targetea a
 ```
 /rxpping tipo rare Alerta
 /rxpping tipo friendly Marcar
-/rxpping tipo unitscan Atacar
+/rxpping formato {cmd} {unit}
 ```
+
+`/rxpping formato {cmd} {unit}` deja la línea exactamente como Polestar (`/ping [@target]`, el tipo lo decide el cliente según el objetivo).
 
 ## Configuración por defecto
 
@@ -66,29 +91,10 @@ rare     → Atacar
 
 Anti-spam: 3 s por unidad y 0.8 s entre pings. Se guarda por personaje (`SavedVariables`).
 
-## Nota técnica (por qué va con botón seguro)
-
-El slash \/ping\ del cliente es una acción reservada a la UI de Blizzard: si un addon lo llama desde su código (\SlashCmdList\ o \ChatEdit_SendText\), el juego lo bloquea con \ADDON_ACTION_BLOCKED\.
-
-RXPPing lo ejecuta con un **botón seguro** (\SecureActionButtonTemplate\) cuyo \macrotext\ es \/ping Atacar\. El cliente lo trata como si lo hubiera tecleado el jugador, igual que hace RXP con \/tm\. Si estás en combate, el ping queda en cola y sale al terminar.
-
-Además, RXPPing **engancha los botones de objetivo de RXP** para añadirles \/ping\ a su macro: al pulsarlos, targetea y hace ping en el mismo clic (aunque estés en combate).
-
 ## Requisitos
 
-- Cliente **WoW Forever**.
-- **RXPGuides / RestedXP** instalado (opcional pero necesario para detectar el paso de la guía).
-
-## Cómo detecta el objetivo del paso
-
-Lee las listas que RXPGuides mantiene para el paso activo:
-
-```lua
-RXP.targeting.GetCurrentTargets()
--- → targetList (amistosos), mobList (matar), unitscanList, rareTargets
-```
-
-Esas listas se actualizan solas cuando la guía avanza de paso. RXPPing solo escucha `PLAYER_TARGET_CHANGED` / `UPDATE_MOUSEOVER_UNIT` y compara el nombre (`::123456` se ignora).
+- Cliente **WoW Forever** (con el comando `/ping`).
+- **RXPGuides / RestedXP** instalado.
 
 ## Licencia
 
