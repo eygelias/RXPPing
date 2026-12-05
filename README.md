@@ -66,6 +66,14 @@ rare     → Atacar
 
 Anti-spam: 3 s por unidad y 0.8 s entre pings. Se guarda por personaje (`SavedVariables`).
 
+## Nota técnica (por qué va con botón seguro)
+
+El slash \/ping\ del cliente es una acción reservada a la UI de Blizzard: si un addon lo llama desde su código (\SlashCmdList\ o \ChatEdit_SendText\), el juego lo bloquea con \ADDON_ACTION_BLOCKED\.
+
+RXPPing lo ejecuta con un **botón seguro** (\SecureActionButtonTemplate\) cuyo \macrotext\ es \/ping Atacar\. El cliente lo trata como si lo hubiera tecleado el jugador, igual que hace RXP con \/tm\. Si estás en combate, el ping queda en cola y sale al terminar.
+
+Además, RXPPing **engancha los botones de objetivo de RXP** para añadirles \/ping\ a su macro: al pulsarlos, targetea y hace ping en el mismo clic (aunque estés en combate).
+
 ## Requisitos
 
 - Cliente **WoW Forever**.
