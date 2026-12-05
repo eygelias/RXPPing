@@ -4,7 +4,7 @@
 ## Notes: Auto-/ping al targetear el objetivo del paso actual de RestedXP (RXPGuides). Forever.
 ## Notes-esMX: Hace /ping automático al targetear el mob/NPC del paso actual de la guía RestedXP.
 ## Author: eygelias
-## Version: 1.0.1
+## Version: 1.0.2
 ## RequiredDeps:
 ## OptionalDeps: RXPGuides
 ## SavedVariablesPerCharacter: RXPPingDB
