@@ -193,10 +193,16 @@ local function PingLine(kind, cond)
     return (line:gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- Dos líneas condicionales para macros con mezcla de objetivos
+-- Dos líneas condicionales para macros con mezcla de objetivos.
+-- OJO: la condición de amistosos es "noharm" (la que usa Polestar en
+-- [@target,noharm,nodead]), NO "help": en este cliente [@target,help] no
+-- se cumple para los NPC de misión y la línea se descarta siempre.
+-- Un mob muerto sigue siendo "harm", así que no pilla la línea de amistosos.
 local function PingMacroLines()
     local harm = PingLine("mob", "harm")
-    local help = PingLine("friendly", "help")
+    local fcond = (ADDON.DB and ADDON.DB.friendlyCond) or "noharm"
+    if fcond == "" then fcond = nil end
+    local help = PingLine("friendly", fcond)
     if harm and help then return harm .. "\n" .. help end
     return harm or help
 end
@@ -548,7 +554,25 @@ SlashCmdList["RXPPING"] = function(msg)
         Print(string.format("%s: mob=%s friendly=%s unitscan=%s rare=%s",
             L["Kinds"], ADDON.DB.types.mob, ADDON.DB.types.friendly,
             ADDON.DB.types.unitscan, ADDON.DB.types.rare))
-        Print(L["Ping line"] .. ": " .. (PingLine("mob") or "-"))
+        Print(L["Ping line"] .. " mob: " .. (PingLine("mob", "harm") or "-"))
+        do
+            local fc = (ADDON.DB.friendlyCond ~= nil) and ADDON.DB.friendlyCond or "noharm"
+            Print(L["Ping line"] .. " NPC: " .. (PingLine("friendly", fc ~= "" and fc or nil) or "-"))
+        end
+        local ml = PingMacroLines()
+        if ml then
+            for ln in string.gmatch(ml, "([^\n]+)") do
+                Print("  macro: " .. ln)
+            end
+        end
+        if UnitExists("target") then
+            local t = "target"
+            Print(string.format("objetivo actual: %s | help=%s harm=%s dead=%s",
+                tostring(CleanName(UnitName(t))),
+                tostring(not not UnitCanAssist("player", t)),
+                tostring(not not UnitCanAttack("player", t)),
+                tostring(not not UnitIsDead(t))))
+        end
         return
     end
 
@@ -600,6 +624,19 @@ SlashCmdList["RXPPING"] = function(msg)
     if msg == "muertos off" or msg == "dead off" then
         ADDON.DB.skipDead = false
         Print("mobs muertos: pingear también")
+        return
+    end
+
+    -- /rxpping condicion <texto>  -> condición del selector para amistosos
+    --   /rxpping condicion noharm   (por defecto, como Polestar)
+    --   /rxpping condicion help
+    --   /rxpping condicion          (sin condición: [@target])
+    local cond = raw:match("^[Cc]ondicion%s*(.*)$") or raw:match("^[Cc]ondition%s*(.*)$")
+    if cond ~= nil then
+        cond = cond:gsub("^%s+", ""):gsub("%s+$", "")
+        ADDON.DB.friendlyCond = cond
+        Print("condición amistosos: [" .. (cond ~= "" and cond or "sin condición") .. "]")
+        Print("  " .. (PingLine("friendly", cond ~= "" and cond or nil) or "-"))
         return
     end
 
