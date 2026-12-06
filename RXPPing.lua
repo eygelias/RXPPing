@@ -54,6 +54,7 @@ local DEFAULTS = {
     sound           = false,
     useType         = true,   -- incluir el tipo (Atacar/Marcar) en la línea
     skipDead        = true,   -- ignorar mobs muertos (solo vivos; los NPCs no)
+    disableInInstance = true, -- apagarse dentro de mazmorras/raids (evita bloqueos)
     unitCooldown    = 3,
     globalCooldown  = 0.8,
     -- {cmd} = SLASH_PING1, {tipo} = tipo de ping, {unit} = selector de unidad
@@ -71,6 +72,9 @@ local lastPingByUnit = {}
 local lastPingAt     = 0
 local lastTargetName = nil
 local rxpReady       = false
+local runtimeOff     = false   -- apagado por estar en una estancia
+local savedEnabled   = nil     -- estado del usuario antes de entrar
+
 
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cFF33FF99RXPPing|r: " .. msg)
@@ -83,6 +87,16 @@ local function CleanName(name)
 end
 
 local function Now() return GetTime() end
+
+local function InInstance()
+    local ok, inInstance = pcall(IsInInstance)
+    return ok and inInstance and true or false
+end
+
+local function IsOff()
+    if runtimeOff then return true end
+    return not (ADDON.DB and ADDON.DB.enabled)
+end
 
 local function LoadDB()
     if type(RXPPingDB) ~= "table" then RXPPingDB = {} end
@@ -197,17 +211,23 @@ pingButton:SetAttribute("type", "macro")
 local pendingPing = nil
 
 local function ExecuteMacro(command)
+    if IsOff() or runtimeOff then return false end
     if InCombatLockdown() then
         pendingPing = command
         return false
     end
     pendingPing = nil
+    -- en una estancia el cliente puede bloquear /ping: no insistimos
+    if InInstance() and ADDON.DB and ADDON.DB.disableInInstance ~= false then
+        return false
+    end
     pingButton:SetAttribute("macrotext", command)
-    pingButton:Click()
+    pcall(function() pingButton:Click() end)
     return true
 end
 
 local function SendPing(kind, unitName)
+    if IsOff() or runtimeOff then return false end
     local line = PingLine(kind)
     if not line then return false end
     local ok = ExecuteMacro(line)
@@ -232,7 +252,8 @@ end
 
 -- ── Núcleo ──────────────────────────────────────────────────────────
 local function EvaluateUnit(unit)
-    if not (ADDON.DB and ADDON.DB.enabled) then return end
+    if IsOff() then return end
+    if runtimeOff then return end
     if not unit or not UnitExists(unit) then return end
     if UnitIsPlayer(unit) then return end
     if UnitIsUnit(unit, "pet") then return end
@@ -273,7 +294,10 @@ local function HookRXPButtons()
         if type(orig) == "function" then
             targeting.ConfigureTargetButton = function(self, button, targetName, kind, index, marking, targetMacro)
                 orig(self, button, targetName, kind, index, marking, targetMacro)
-                if not (ADDON.DB and ADDON.DB.enabled) then return end
+                -- los atributos seguros no se pueden tocar en combate ni en
+                -- una estancia con el bloqueo activo: fuera, y listo
+                if InCombatLockdown() or IsOff() or runtimeOff then return end
+                if InInstance() and ADDON.DB and ADDON.DB.disableInInstance ~= false then return end
                 local line = PingLine(kind)
                 if not line then return end
                 local macrotext = button:GetAttribute("macrotext")
@@ -330,12 +354,60 @@ local function HookRXPButtons()
                     newBody = body .. "\n" .. clearDead .. ping
                 end
 
-                -- límite de 255 del macro: recorta /targetexact por la cabeza
-                while #newBody > 255 do
-                    local trimmed = newBody:gsub("^/targetexact [^\n]*\n", "", 1)
-                    if trimmed == newBody then break end
-                    newBody = trimmed
+                -- límite de 255 del macro.
+                -- IMPORTANTE: recortar por la cabeza se comía los nombres de
+                -- los NPCs amistosos (están al principio de la lista), por eso
+                -- la tecla no los marcaba. Ahora se preservan esos nombres.
+                local keepNames = {}
+                do
+                    local rxp = GetRXP()
+                    if rxp and rxp.targeting and rxp.targeting.GetCurrentTargets then
+                        local ok2, tl = pcall(rxp.targeting.GetCurrentTargets)
+                        if ok2 and type(tl) == "table" then
+                            for _, n in pairs(tl) do
+                                local cn = CleanName(n)
+                                if cn then keepNames[cn:lower()] = true end
+                            end
+                        end
+                    end
                 end
+
+                local function splitLines(s)
+                    local out = {}
+                    for line in string.gmatch(s, "([^\n]+)") do
+                        out[#out + 1] = line
+                    end
+                    return out
+                end
+
+                local lines = splitLines(newBody)
+                while #table.concat(lines, "\n") > 255 do
+                    local idx
+                    -- primero: la primera /targetexact que NO sea de un amistoso
+                    for i, line in ipairs(lines) do
+                        if line:find("^/targetexact") then
+                            local nm = line:match("^/targetexact%s+(.+)$")
+                            local plain = nm and (nm:gsub("^%b[]%s*", "")):lower() or ""
+                            if plain ~= "" and not keepNames[plain] then
+                                idx = i
+                                break
+                            end
+                        end
+                    end
+                    -- si todo lo que queda es amistoso u otras líneas: la primera
+                    if not idx then
+                        for i, line in ipairs(lines) do
+                            if line:find("^/targetexact") then
+                                idx = i
+                                break
+                            end
+                        end
+                    end
+                    if not idx then break end
+                    table.remove(lines, idx)
+                end
+                newBody = table.concat(lines, "\n")
+
                 if #newBody <= 255 then
                     EditMacro(self.macroName, self.macroName, micon, newBody)
                 end
@@ -360,6 +432,30 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         self:UnregisterEvent("ADDON_LOADED")
 
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        -- Auto-off dentro de estancias (mazmorras/raids): ahí el cliente
+        -- bloquea /ping y el juego pide desactivar el addon.
+        if ADDON.DB and ADDON.DB.disableInInstance ~= false then
+            local inInstance, itype = pcall(IsInInstance)
+            inInstance = inInstance and itype and true or false
+            if InInstance() then
+                if not runtimeOff then
+                    runtimeOff = true
+                    savedEnabled = ADDON.DB.enabled
+                end
+            elseif runtimeOff then
+                runtimeOff = false
+                if savedEnabled ~= nil then
+                    ADDON.DB.enabled = savedEnabled
+                    savedEnabled = nil
+                end
+            end
+        elseif runtimeOff then
+            runtimeOff = false
+            if savedEnabled ~= nil then
+                ADDON.DB.enabled = savedEnabled
+                savedEnabled = nil
+            end
+        end
         HookRXPButtons()
         if GetRXP() then
             if not rxpReady then
@@ -369,6 +465,12 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         else
             C_Timer.After(3, function()
                 HookRXPButtons()
+                if ADDON.DB and ADDON.DB.disableInInstance ~= false and InInstance() then
+                    if not runtimeOff then
+                        runtimeOff = true
+                        savedEnabled = ADDON.DB.enabled
+                    end
+                end
                 if GetRXP() and not rxpReady then
                     rxpReady = true
                     Print(L["Guide targets loaded"])
@@ -435,10 +537,14 @@ SlashCmdList["RXPPING"] = function(msg)
     end
 
     if msg == "estado" or msg == "status" then
-        Print(string.format("enabled=%s | macro=%s | tipo=%s | sonido=%s | muertos=%s",
-            tostring(ADDON.DB.enabled), tostring(ADDON.DB.macroPing),
+        Print(string.format("enabled=%s | macro=%s | tipo=%s | sonido=%s | muertos=%s | estancia=%s",
+            tostring(ADDON.DB.enabled and not runtimeOff), tostring(ADDON.DB.macroPing),
             tostring(ADDON.DB.useType), tostring(ADDON.DB.sound),
-            ADDON.DB.skipDead ~= false and "ignorar" or "pingear"))
+            ADDON.DB.skipDead ~= false and "ignorar" or "pingear",
+            ADDON.DB.disableInInstance ~= false and "auto-off" or "activo"))
+        if runtimeOff then
+            Print("(apagado ahora por estar en una estancia)")
+        end
         Print(string.format("%s: mob=%s friendly=%s unitscan=%s rare=%s",
             L["Kinds"], ADDON.DB.types.mob, ADDON.DB.types.friendly,
             ADDON.DB.types.unitscan, ADDON.DB.types.rare))
@@ -494,6 +600,17 @@ SlashCmdList["RXPPING"] = function(msg)
     if msg == "muertos off" or msg == "dead off" then
         ADDON.DB.skipDead = false
         Print("mobs muertos: pingear también")
+        return
+    end
+
+    if msg == "estancia on" or msg == "instance on" then
+        ADDON.DB.disableInInstance = true
+        Print("estancias: AUTO-OFF")
+        return
+    end
+    if msg == "estancia off" or msg == "instance off" then
+        ADDON.DB.disableInInstance = false
+        Print("estancias: seguir activo")
         return
     end
 
