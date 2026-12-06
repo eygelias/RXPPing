@@ -40,6 +40,16 @@ Así, **al pulsar la tecla** a la que tengas asignado ese macro, targetea y hace
 
 Además, los **botones de objetivo en pantalla** de RXP también se les añade el ping (clic izquierdo y derecho).
 
+## Mazmorras y raids
+
+Dentro de una **estancia** el cliente bloquea el /ping y el juego llega a pedirte desactivar el addon. Por eso RXPPing se **apaga solo al entrar** en una mazmorra/raid y **vuelve a funcionar al salir**, sin tocar tu configuración.
+
+/rxpping estancia off si prefieres que siga activo dentro.
+
+## NPCs amistosos en la tecla
+
+El macro de RXP tiene un límite de 255 caracteres y, al añadir el ping, había que recortar nombres. Se recortaban los de los **NPC amistosos** (que van al principio de la lista), así que la tecla no los marcaba. Ahora esos nombres **se preservan** al recortar.
+
 ## Mobs muertos
 
 Por defecto **solo se pingean mobs vivos**. Un cadáver targeteable (aún quedan clicables tras matarlos) no dispara el ping, y si el macro de RXP se queda sobre uno, lo suelta antes de hacer ping (/cleartarget [dead,harm]).
