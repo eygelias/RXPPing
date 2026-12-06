@@ -40,6 +40,23 @@ Así, **al pulsar la tecla** a la que tengas asignado ese macro, targetea y hace
 
 Además, los **botones de objetivo en pantalla** de RXP también se les añade el ping (clic izquierdo y derecho).
 
+## NPCs amistosos: la condición 
+oharm
+
+Para distinguir un NPC amistoso de un mob en el macro, la línea usa el selector de unidad. En este cliente la condición **[@target,help] no se cumple** para los NPC de misión, así que esa línea se descartaba siempre y los amistosos no recibían ping desde la tecla.
+
+Por eso, como hace Polestar, se usa **[@target,noharm]** («no se le puede atacar»), que sí funciona. Un mob muerto sigue siendo harm, así que no pilla la línea de amistosos.
+
+Si tu cliente lo distinto, puedes cambiar la condición:
+
+`
+/rxpping condicion noharm      (por defecto)
+/rxpping condicion help
+/rxpping condicion             (sin condición: [@target])
+`
+
+/rxpping estado enseña las líneas generadas y las banderas del objetivo actual (help/harm/dead), por si quieres comprobarlo.
+
 ## Mazmorras y raids
 
 Dentro de una **estancia** el cliente bloquea el /ping y el juego llega a pedirte desactivar el addon. Por eso RXPPing se **apaga solo al entrar** en una mazmorra/raid y **vuelve a funcionar al salir**, sin tocar tu configuración.
